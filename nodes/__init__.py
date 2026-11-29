@@ -24,6 +24,7 @@ from .minimax_h3 import (
 from .model_int import ModelCompatibleInt
 from .morphology import ErodeDilate
 from .padding import PadFrameCount, PadFrameCountAdvanced
+from .path_loaders import LoadAudioPath, LoadImagePath, LoadMaskPath, LoadMeshPath
 from .pipe import AnyToPipe, PipeToAny
 from .video import LoadImagesPath, LoadVideoInput, LoadVideoPath, VideoPreview
 
@@ -41,10 +42,14 @@ __all__ = [
     "ImageMaskFromBatch",
     "ImageMaskFromTail",
     "LinearGradientFromCoords",
+    "LoadAudioPath",
     "ListSize",
     "LoadImagesPath",
+    "LoadImagePath",
     "LoadLatentPreview",
     "LoadLatentPath",
+    "LoadMaskPath",
+    "LoadMeshPath",
     "LoadVideoInput",
     "LoadVideoPath",
     "MaskTrackCrop",

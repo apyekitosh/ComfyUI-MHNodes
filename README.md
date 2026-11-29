@@ -39,6 +39,10 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Load Video - Input** | `MHNodes/video` | Loads a range of frames + audio from an input video. Previews only that range. |
 | **Load Video - Path** | `MHNodes/video` | The same, from any path on disk; ProRes and the like get a preview copy. |
 | **Load Images - Path** | `MHNodes/video` | Loads an image sequence from a folder, in name order, with the same range preview. |
+| **Load Image - Path** | `MHNodes/image` | Load Image from any path on disk: the picture and its alpha mask, nothing copied to `input`. |
+| **Load Mask - Path** | `MHNodes/mask` | Load Image (as Mask) from any path on disk: one channel as a mask. |
+| **Load Audio - Path** | `MHNodes/audio` | Load Audio from any path on disk, including a video's audio. |
+| **Load Mesh - Path** | `MHNodes/3d` | A GLB, GLTF, OBJ or STL from any path on disk, as an editable MESH and as a 3D file. |
 | **Video Preview** | `MHNodes/video` | Plays an image batch as video, with optional audio. No VIDEO object needed. |
 | **Save Latent + Preview** | `MHNodes/latent` | Saves a latent with a fast visual preview beside it. |
 | **VAE Decode Full Directory** | `MHNodes/latent` | Decodes every saved latent in a folder to mp4s or PNG sequences + mp3, skipping any that fail. |
@@ -96,6 +100,7 @@ ComfyUI-MHNodes/
     model_int.py     # rounding onto a model's grid
     morphology.py    # erode/dilate
     padding.py       # frame-count padding
+    path_loaders.py  # image, mask, audio and mesh loaders that read any path
     latent_io.py     # save/load latents with previews
     lists.py         # lists for per-item execution
     pipe.py          # bundle/unbundle connections
