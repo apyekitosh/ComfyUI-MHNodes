@@ -70,6 +70,25 @@ class PathLoaderTests(unittest.TestCase):
         self.assertEqual(core["sample_rate"], loaded["sample_rate"])
         self.assertTrue(torch.equal(core["waveform"], loaded["waveform"]))
 
+    def test_video_matches_the_core_loader(self):
+        import av
+        from comfy_extras.nodes_video import LoadVideo
+
+        with av.open(str(self.root / "clip.mp4"), "w") as container:
+            stream = container.add_stream("libx264", rate=8)
+            stream.width, stream.height, stream.pix_fmt = 32, 16, "yuv420p"
+            for index in range(6):
+                pixels = np.full((16, 32, 3), index * 40, dtype=np.uint8)
+                for packet in stream.encode(av.VideoFrame.from_ndarray(pixels, format="rgb24")):
+                    container.mux(packet)
+            for packet in stream.encode():
+                container.mux(packet)
+        core = LoadVideo.execute("clip.mp4").result[0].get_components()
+        loaded = module.LoadVideoFilePath.execute(str(self.root / "clip.mp4")).result[0]
+        loaded = loaded.get_components()
+        self.assertTrue(torch.equal(core.images, loaded.images))
+        self.assertEqual(core.frame_rate, loaded.frame_rate)
+
     def test_mesh_reads_an_obj(self):
         (self.root / "tri.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
         mesh, model = module.LoadMeshPath.execute(str(self.root / "tri.obj")).result

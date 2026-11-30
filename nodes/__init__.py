@@ -24,7 +24,13 @@ from .minimax_h3 import (
 from .model_int import ModelCompatibleInt
 from .morphology import ErodeDilate
 from .padding import PadFrameCount, PadFrameCountAdvanced
-from .path_loaders import LoadAudioPath, LoadImagePath, LoadMaskPath, LoadMeshPath
+from .path_loaders import (
+    LoadAudioPath,
+    LoadImagePath,
+    LoadMaskPath,
+    LoadMeshPath,
+    LoadVideoFilePath,
+)
 from .pipe import AnyToPipe, PipeToAny
 from .video import LoadImagesPath, LoadVideoInput, LoadVideoPath, VideoPreview
 
@@ -50,6 +56,7 @@ __all__ = [
     "LoadLatentPath",
     "LoadMaskPath",
     "LoadMeshPath",
+    "LoadVideoFilePath",
     "LoadVideoInput",
     "LoadVideoPath",
     "MaskTrackCrop",

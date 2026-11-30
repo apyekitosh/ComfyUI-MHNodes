@@ -239,3 +239,34 @@ class LoadMeshPath(io.ComfyNode):
     @classmethod
     def fingerprint_inputs(cls, path):
         return fingerprint(path, "3D model")
+
+
+class LoadVideoFilePath(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="MH_LoadVideoFilePath",
+            display_name="Load Video File - Path",
+            category="MHNodes/video",
+            description="Load Video from any path on disk: the VIDEO the core node gives, for nodes that take one.",
+            inputs=[
+                io.String.Input(
+                    "path",
+                    default="",
+                    tooltip="Absolute path on the Comfy server to a video. Quoted paths are accepted.",
+                )
+            ],
+            outputs=[io.Video.Output(display_name="video")],
+        )
+
+    @classmethod
+    def execute(cls, path):
+        return io.NodeOutput(InputImpl.VideoFromFile(str(absolute_file(path, "video"))))
+
+    @classmethod
+    def validate_inputs(cls, path):
+        return checked(path, "video")
+
+    @classmethod
+    def fingerprint_inputs(cls, path):
+        return fingerprint(path, "video")

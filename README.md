@@ -43,6 +43,7 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Load Mask - Path** | `MHNodes/mask` | Load Image (as Mask) from any path on disk: one channel as a mask. |
 | **Load Audio - Path** | `MHNodes/audio` | Load Audio from any path on disk, including a video's audio. |
 | **Load Mesh - Path** | `MHNodes/3d` | A GLB, GLTF, OBJ or STL from any path on disk, as an editable MESH and as a 3D file. |
+| **Load Video File - Path** | `MHNodes/video` | Load Video from any path on disk: the VIDEO object, for nodes that take one. |
 | **Video Preview** | `MHNodes/video` | Plays an image batch as video, with optional audio. No VIDEO object needed. |
 | **Save Latent + Preview** | `MHNodes/latent` | Saves a latent with a fast visual preview beside it. |
 | **VAE Decode Full Directory** | `MHNodes/latent` | Decodes every saved latent in a folder to mp4s or PNG sequences + mp3, skipping any that fail. |
