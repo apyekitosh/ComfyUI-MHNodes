@@ -8,6 +8,12 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | Node | Category | What it does |
 | --- | --- | --- |
 | **Save Image Sequence** | `MHNodes/image` | Saves numbered images to an arbitrary path, including 16-bit PNG/TIFF and 16/32-bit float EXR or 32-bit float TIFF. |
+| **Save Image to Path** | `MHNodes/image` | Native Save Image (Advanced) formats and metadata, with arbitrary destinations and protected exact names. |
+| **Save Video to Path** | `MHNodes/video` | Native Save Video codecs and containers, with arbitrary destinations and protected exact names. |
+| **Save 3D to Path** | `MHNodes/3d` | Native Save 3D (Advanced) file and viewport behavior, with arbitrary destinations. |
+| **Save Splat to Path** | `MHNodes/3d` | Native Save Splat file and viewport behavior, with arbitrary destinations. |
+| **Save Audio to Path** | `MHNodes/audio` | Native Save Audio (Advanced) formats and metadata, with arbitrary destinations. |
+| **Save Latent to Path** | `MHNodes/latent` | Saves plain or joint AV latent samples without previews, with arbitrary destinations. |
 | **Linear Gradient from Coords** | `MHNodes/generate` | Generates a black-to-white linear gradient defined by two points. |
 | **Crop Image and Mask** | `MHNodes/image` | Crops an image and/or a mask to a fixed size by alignment and offset, returning paste coordinates. |
 | **Composite Image Masked** | `MHNodes/image` | Pastes a foreground onto a background with separate canvas-space and foreground-space masks. |
@@ -91,6 +97,7 @@ ComfyUI-MHNodes/
     morphology.py    # erode/dilate
     padding.py       # frame-count padding
     path_loaders.py  # image, mask, audio and mesh loaders that read any path
+    path_savers.py   # native save behavior with arbitrary destinations and overwrite protection
     latent_io.py     # save/load latents with previews
     lists.py         # lists for per-item execution
     pipe.py          # bundle/unbundle connections

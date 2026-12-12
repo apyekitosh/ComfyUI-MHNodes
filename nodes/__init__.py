@@ -32,6 +32,14 @@ from .path_loaders import (
     LoadVideoFilePath,
 )
 from .pipe import AnyToPipe, PipeToAny
+from .path_savers import (
+    Save3DToPath,
+    SaveAudioToPath,
+    SaveImageToPath,
+    SaveLatentToPath,
+    SaveSplatToPath,
+    SaveVideoToPath,
+)
 from .video import LoadImagesPath, LoadVideoInput, LoadVideoPath, VideoPreview
 
 __all__ = [
@@ -73,6 +81,12 @@ __all__ = [
     "PipeToAny",
     "QuickMath",
     "SaveImageSequence",
+    "Save3DToPath",
+    "SaveAudioToPath",
+    "SaveImageToPath",
+    "SaveLatentToPath",
+    "SaveSplatToPath",
+    "SaveVideoToPath",
     "SaveLatentPreview",
     "TrailMasks",
     "VAEDecodeDirectory",
