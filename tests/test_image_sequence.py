@@ -116,6 +116,15 @@ class ImageSequenceTests(unittest.TestCase):
                                 if bits == "16-bit" else image.numpy())
                     np.testing.assert_array_equal(decoded, expected)
 
+    def test_new_settings_are_optional_for_older_prompts(self):
+        # API prompts made before bit depth and EXR colorspace existed lack them.
+        types = node.INPUT_TYPES()
+        self.assertEqual(
+            list(types["required"]),
+            ["image", "path", "filetype", "start_index", "index_padding", "overwrite"],
+        )
+        self.assertEqual(list(types["optional"]), ["bit_depth", "exr_colorspace"])
+
     def test_legacy_naming_skip_and_validation(self):
         hidden = SimpleNamespace(prompt={"test": 1}, extra_pnginfo=None)
         images = torch.rand(2, 8, 8, 3)

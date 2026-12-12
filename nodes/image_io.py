@@ -69,15 +69,17 @@ class SaveImageSequence(io.ComfyNode):
                     default=True,
                     tooltip="When off, existing files are left untouched and skipped.",
                 ),
-                # Append widgets so existing saved workflows retain their widget positions.
+                # Appended so saved workflows keep their widget positions, and optional so
+                # API prompts from before them (which lack them) still validate.
                 io.Combo.Input(
-                    "bit_depth", options=list(BIT_DEPTHS), default="auto",
+                    "bit_depth", options=list(BIT_DEPTHS), default="auto", optional=True,
                     tooltip="Auto: 8-bit for existing formats, 16-bit float for EXR. "
                             "16-bit: integer PNG/TIFF or half-float EXR. "
                             "32-bit float: EXR/TIFF. Other formats support 8-bit only.",
                 ),
                 io.Combo.Input(
                     "exr_colorspace", options=list(EXR_COLORSPACES), default="sRGB",
+                    optional=True,
                     tooltip="EXR only: colorspace of the input pixels. sRGB is converted to "
                             "linear; linear and linear ACEScg preserve pixel values. "
                             "PNG/TIFF and other formats write input values without conversion.",
