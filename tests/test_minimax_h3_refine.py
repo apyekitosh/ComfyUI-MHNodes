@@ -26,6 +26,45 @@ def latent(frames, offset=0, audio=False):
 
 
 class RefineLatentTests(unittest.TestCase):
+    def test_join_short_external_audio_does_not_replay_overlap(self):
+        # Reported pair: 158/277 video frames, 263/401 audio timesteps, overlap 22.
+        # B starts at frame 136 = audio timestep 227. Its short ending must not
+        # make Join retain all 263 timesteps of A and replay 36 of them.
+        def take(frames, start, steps):
+            video = torch.zeros(1, 24, h3.latent_frames_for(frames), 2, 3)
+            audio = torch.arange(start, start + steps, dtype=torch.float32)
+            audio = audio.view(1, 1, 1, -1).expand(1, 32, 2, -1).clone()
+            return {"samples": h3.join_parts(video, audio)}
+
+        first = take(158, 0, 263)
+        second = take(277, 227, 401)
+        out, frames = h3.MiniMaxH3JoinLatents.execute(first, second, 22).result
+        video, audio = h3.split(out, "joined")
+        self.assertEqual(frames, 413)
+        self.assertEqual(h3.pixel_frames(video.shape[2]), 413)
+        self.assertEqual(audio.shape, (1, 32, 2, 628))
+        torch.testing.assert_close(audio[0, 0, 0], torch.arange(628, dtype=torch.float32))
+        self.assertEqual(h3.split(first, "first")[1].shape[-1], 263)
+        self.assertEqual(h3.split(second, "second")[1].shape[-1], 401)
+
+    def test_join_rejects_audio_gap_instead_of_shifting_continuation(self):
+        first = latent(158, audio=True)
+        video, audio = h3.split(first, "first")
+        first["samples"] = h3.join_parts(video, audio[..., :200])
+        with self.assertRaisesRegex(ValueError, "audio ends before the join timestamp"):
+            h3.MiniMaxH3JoinLatents.execute(first, latent(277, audio=True), 22)
+
+    def test_join_trims_audio_past_video_without_moving_seam(self):
+        first = latent(56, audio=True)
+        second = latent(56, audio=True)
+        video, audio = h3.split(second, "second")
+        second["samples"] = h3.join_parts(video, torch.cat((audio, audio), dim=-1))
+        out, frames = h3.MiniMaxH3JoinLatents.execute(first, second, 5).result
+        _, joined = h3.split(out, "joined")
+        self.assertEqual(joined.shape[-1], h3.audio_length(frames))
+        seam = h3.audio_length(51)
+        torch.testing.assert_close(joined[..., seam:], audio)
+
     def test_video_replacement_mask_and_input_preservation(self):
         previous = latent(73, 10000)
         current = latent(56)
@@ -86,7 +125,9 @@ class RefineLatentTests(unittest.TestCase):
                     joined_video, joined_audio = h3.split(joined, "joined")
                     self.assertEqual(frames, previous_frames + 56 - corrected)
                     self.assertEqual(h3.pixel_frames(joined_video.shape[2]), frames)
-                    self.assertEqual(joined_audio.shape[-1], h3.audio_length(frames))
+                    audio_start = h3.audio_length(previous_frames - corrected)
+                    self.assertEqual(joined_audio.shape[-1], audio_start + min(
+                        audio.shape[-1], h3.audio_length(frames) - audio_start))
                     # Together the kept previous prefix and replaced tail reconstruct previous.
                     torch.testing.assert_close(joined_video[:, :, :source_video.shape[2]], source_video)
                     torch.testing.assert_close(h3.split(current, "current")[1], audio_before)

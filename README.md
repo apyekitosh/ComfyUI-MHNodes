@@ -7,7 +7,7 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 
 | Node | Category | What it does |
 | --- | --- | --- |
-| **Save Image Sequence** | `MHNodes/image` | Saves an image batch to an arbitrary filesystem path, with optional skip-if-exists. |
+| **Save Image Sequence** | `MHNodes/image` | Saves numbered images to an arbitrary path, including 16-bit PNG/TIFF and 16/32-bit float EXR or 32-bit float TIFF. |
 | **Linear Gradient from Coords** | `MHNodes/generate` | Generates a black-to-white linear gradient defined by two points. |
 | **Crop Image and Mask** | `MHNodes/image` | Crops an image and/or a mask to a fixed size by alignment and offset, returning paste coordinates. |
 | **Composite Image Masked** | `MHNodes/image` | Pastes a foreground onto a background with separate canvas-space and foreground-space masks. |
@@ -32,7 +32,7 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Model Compatible Int** | `MHNodes/utils` | Rounds a resolution or frame count onto a model's grid, with the latent count. |
 | **Add Latent Guide for MiniMax H3** | `MHNodes/minimax` | Guides a new take with the end of a previous one, straight from its latent. |
 | **MiniMax H3 Latent Info** | `MHNodes/minimax` | Reports pixel width, height, frames and seconds, displayed beside the output sockets. |
-| **Add Audio to H3 Latent** | `MHNodes/minimax` | Adds empty, fully denoisable audio to a video-only H3 latent, preserving the video mask. |
+| **Add Audio to H3 Latent** | `MHNodes/minimax` | Adds missing audio or pads a short H3 audio stream, preserving existing samples and masks. |
 | **Extend MiniMax H3 Latent** | `MHNodes/minimax` | Continues a take by masking: keeps its tail fixed, generates the frames after it. |
 | **Refine MiniMax H3 Latent** | `MHNodes/minimax` | Replaces an existing continuation's overlap with the refined previous tail, masking it for a second pass. |
 | **Join MiniMax H3 Latents** | `MHNodes/minimax` | Joins a take and its continuation into one latent, cut on a reel boundary. |
@@ -51,17 +51,6 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Load Latent from Path** | `MHNodes/latent` | Loads a saved latent from an absolute path on the Comfy server, without a preview. Supports plain and joint audio-video latents. |
 
 Per-node documentation lives in [`docs/`](docs).
-
-## Model Puller
-
-Beyond the nodes, this pack adds a **model puller**: browse a shared model server,
-pull what you need on demand, and have it deleted again once nobody has used it
-for a configurable number of days. Only models it pulled itself are ever deleted
-— anything installed by hand is untouchable.
-
-Open it from the **MHNodes** menu → *Pull models from server…*, or *Pull missing models
-for this workflow* to fetch everything the open graph is missing in one go. Configure it under
-**Settings → MHNodes → Model Puller**. See [docs/MODEL_PULLER.md](docs/MODEL_PULLER.md).
 
 ## Installation
 
@@ -109,14 +98,6 @@ ComfyUI-MHNodes/
     utils.py         # shared tensor/PIL helpers
   latent_store.py    # paired latent/preview storage + discard route
   video_store.py     # video probing, preview copies, preview routes
-  model_puller/      # pull models from a server, purge unused ones
-    config.py        # settings, read from comfy.settings.json
-    registry.py      # what was pulled, when it was last used
-    folders.py       # which model folder a loader's widget draws from
-    transfer.py      # chunked copy, .part + atomic rename
-    purge.py         # startup cleanup
-    tracking.py      # last-used hooks
-    api.py           # HTTP routes
   js/                # frontend extension
   docs/              # per-node help pages (filename == node_id)
 ```

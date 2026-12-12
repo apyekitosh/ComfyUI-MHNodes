@@ -7,6 +7,7 @@ from pathlib import Path
 from comfy_api.latest import io
 
 from .utils import FILETYPES, save_image_to_path
+from .image_formats import BIT_DEPTHS, EXR_COLORSPACES, resolve_bit_depth
 
 
 class SaveImageSequence(io.ComfyNode):
@@ -21,7 +22,8 @@ class SaveImageSequence(io.ComfyNode):
                 "counting up from start_index, zero-padded to index_padding digits. Every image "
                 "gets an index, including a batch of one, so incremental renders keep a "
                 "consistent sequence. The extension comes from the filetype widget, and missing "
-                "parent directories are created. PNG output embeds the workflow metadata."
+                "parent directories are created. PNG and EXR embed workflow metadata. "
+                "Supports 16-bit PNG/TIFF, 16-bit float EXR and 32-bit float EXR/TIFF."
             ),
             inputs=[
                 io.Image.Input("image", tooltip="Image or image batch to save."),
@@ -38,7 +40,7 @@ class SaveImageSequence(io.ComfyNode):
                     "filetype",
                     options=list(FILETYPES),
                     default="png",
-                    tooltip="Output format. Only png embeds the prompt and workflow metadata.",
+                    tooltip="Output format. PNG and EXR embed prompt and workflow metadata.",
                 ),
                 io.Int.Input(
                     "start_index",
@@ -67,6 +69,19 @@ class SaveImageSequence(io.ComfyNode):
                     default=True,
                     tooltip="When off, existing files are left untouched and skipped.",
                 ),
+                # Append widgets so existing saved workflows retain their widget positions.
+                io.Combo.Input(
+                    "bit_depth", options=list(BIT_DEPTHS), default="auto",
+                    tooltip="Auto: 8-bit for existing formats, 16-bit float for EXR. "
+                            "16-bit: integer PNG/TIFF or half-float EXR. "
+                            "32-bit float: EXR/TIFF. Other formats support 8-bit only.",
+                ),
+                io.Combo.Input(
+                    "exr_colorspace", options=list(EXR_COLORSPACES), default="sRGB",
+                    tooltip="EXR only: colorspace of the input pixels. sRGB is converted to "
+                            "linear; linear and linear ACEScg preserve pixel values. "
+                            "PNG/TIFF and other formats write input values without conversion.",
+                ),
             ],
             outputs=[
                 io.String.Output(
@@ -80,7 +95,12 @@ class SaveImageSequence(io.ComfyNode):
 
     @classmethod
     def execute(cls, image, path: str, filetype: str, start_index: int, index_padding: int,
-                overwrite: bool):
+                overwrite: bool, bit_depth: str = "auto", exr_colorspace: str = "sRGB"):
+        if filetype not in FILETYPES:
+            raise ValueError(f"Unknown output format: {filetype!r}.")
+        resolve_bit_depth(filetype, bit_depth)
+        if exr_colorspace not in EXR_COLORSPACES:
+            raise ValueError(f"Unknown EXR input colorspace: {exr_colorspace!r}.")
         base_path = Path(path)
         if not base_path.name:
             raise ValueError(f"path must include a filename, got {path!r}")
@@ -104,6 +124,8 @@ class SaveImageSequence(io.ComfyNode):
                 target,
                 prompt=cls.hidden.prompt,
                 extra_pnginfo=cls.hidden.extra_pnginfo,
+                bit_depth=bit_depth,
+                colorspace=exr_colorspace,
             )
             written.append(str(target))
 

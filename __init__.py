@@ -27,7 +27,6 @@ from .nodes import (
     LoadAudioPath,
     LoadMeshPath,
     LoadVideoFilePath,
-    LoadAVLatentFile,
     LoadLatentPreview,
     LoadLatentPath,
     LoadVideoInput,
@@ -63,13 +62,6 @@ class MHNodesExtension(ComfyExtension):
         # These are side features. If either fails to start the nodes must still register,
         # so each is isolated rather than allowed to take the pack down with it.
         try:
-            from .model_puller import setup
-
-            setup()
-        except Exception as exc:
-            log.error("model puller did not start: %s", exc)
-
-        try:
             from . import latent_store
 
             latent_store.setup()
@@ -96,7 +88,6 @@ class MHNodesExtension(ComfyExtension):
             AnyToPipe,
             PipeToAny,
             SaveLatentPreview,
-            LoadAVLatentFile,
             LoadLatentPreview,
             LoadLatentPath,
             ImageMaskFromBatch,

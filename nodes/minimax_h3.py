@@ -122,34 +122,55 @@ class MiniMaxH3AddAudio(io.ComfyNode):
             display_name="Add Audio to H3 Latent",
             category="MHNodes/minimax",
             description=(
-                "Adds a zero-filled H3 audio stream matching a video-only latent's duration, "
-                "ready for full denoising. Preserves the video samples, metadata and any video "
-                "noise mask. The new audio is fully unmasked."
+                "Adds missing H3 audio or pads a short audio stream to the video's duration "
+                "with zero-filled samples ready for denoising. Preserves existing audio, "
+                "video and mask values; new audio samples are fully unmasked. "
+                "Zero-filled latents are not guaranteed to decode to silence."
             ),
-            inputs=[io.Latent.Input("latent", tooltip="A video-only MiniMax H3 latent.")],
+            inputs=[io.Latent.Input("latent", tooltip="A MiniMax H3 latent, with or without audio.")],
             outputs=[io.Latent.Output(id="latent", display_name="latent")],
         )
 
     @classmethod
     def execute(cls, latent) -> io.NodeOutput:
         video, existing_audio = split(latent, "latent")
-        if existing_audio is not None:
-            raise ValueError("The latent already has an audio stream. Add Audio to H3 Latent "
-                             "expects a video-only latent.")
         frames = pixel_frames(video.shape[2])
         if frames < 1:
             raise ValueError("The video latent has no frames to add audio to.")
+        total = audio_length(frames)
+        kept = 0
+        if existing_audio is not None:
+            if existing_audio.ndim != 4 or existing_audio.shape[:3] != (video.shape[0], 32, 2):
+                raise ValueError("Expected H3 audio of shape [B, 32, 2, T] matching the video batch.")
+            kept = existing_audio.shape[-1]
+            if kept >= total:
+                return io.NodeOutput(latent)
         # Matches core's _av_latent: stereo audio with 32 channels at 40 latent frames/second.
-        audio = video.new_zeros((video.shape[0], 32, 2, audio_length(frames)))
+        template = existing_audio if existing_audio is not None else video
+        audio = template.new_zeros((video.shape[0], 32, 2, total))
+        if kept:
+            audio[..., :kept] = existing_audio
         out = latent.copy()
         out["samples"] = join_parts(video, audio)
         video_mask = latent.get("noise_mask")
         if video_mask is not None:
+            existing_audio_mask = None
             if getattr(video_mask, "is_nested", False):
-                video_mask = video_mask.unbind()[0]
-            # A plain video mask would otherwise be fitted to BOTH streams by the sampler.
-            # All ones on audio means no restriction, while retaining the exact video mask.
-            audio_mask = audio.new_ones((audio.shape[0], 1, 2, audio.shape[-1]))
+                parts = video_mask.unbind()
+                video_mask = parts[0]
+                if len(parts) > 1 and existing_audio is not None:
+                    existing_audio_mask = parts[1]
+            # Fit masks to the OLD audio length before appending ones. Resizing directly to
+            # the new length would stretch the frozen region into the part we need to generate.
+            if existing_audio_mask is not None and kept:
+                import comfy.utils
+
+                prefix_mask = comfy.utils.reshape_mask(existing_audio_mask.float(),
+                                                       existing_audio.shape).to(audio.device)
+                audio_mask = prefix_mask.new_ones(prefix_mask.shape[:-1] + (total,))
+                audio_mask[..., :kept] = prefix_mask
+            else:
+                audio_mask = audio.new_ones((audio.shape[0], 1, 2, total))
             out["noise_mask"] = join_parts(video_mask, audio_mask)
         return io.NodeOutput(out)
 
@@ -335,12 +356,23 @@ class MiniMaxH3JoinLatents(io.ComfyNode):
 
         audio = None
         if audio_a is not None:
-            # Sized from the total so the result is exactly the length H3 pairs with this many
-            # frames, which keeps it decodable and continuable. The second take keeps all of its
-            # audio; the first is cut to fit in front of it.
-            keep_audio = audio_length(total) - audio_b.shape[-1]
-            keep_audio = max(0, min(keep_audio, audio_a.shape[-1]))
-            audio = torch.cat([audio_a[..., :keep_audio], audio_b], dim=-1)
+            # The second stream starts at the VIDEO seam. Inferring its start from its length
+            # shifts it later if external/frozen audio ends before the video does, replaying
+            # the overlap. Short audio must stay short rather than moving the splice.
+            keep_audio = audio_length(keep_frames)
+            if audio_a.shape[:-1] != audio_b.shape[:-1]:
+                raise ValueError("The takes' audio streams have different non-temporal dimensions.")
+            if audio_a.shape[-1] < keep_audio:
+                raise ValueError(
+                    "The first take's audio ends before the join timestamp "
+                    f"({audio_a.shape[-1] / AUDIO_LATENTS_PER_SECOND:.3f}s versus "
+                    f"{keep_frames / FPS:.3f}s). Fill that audio gap before joining; "
+                    "concatenating would shift the continuation out of sync."
+                )
+            # Trim audio that runs past the final video; do not pad an early ending. Independent
+            # 24 fps / 40 Hz rounding can leave a native-sized stream one audio frame short.
+            room = audio_length(total) - keep_audio
+            audio = torch.cat([audio_a[..., :keep_audio], audio_b[..., :room]], dim=-1)
 
         return io.NodeOutput({"samples": join_parts(video, audio)}, total)
 

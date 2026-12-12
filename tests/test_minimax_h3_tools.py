@@ -84,10 +84,74 @@ class AddAudioTests(unittest.TestCase):
         self.assertTrue((audio_mask[..., :37] == 0).all())
         self.assertTrue((audio_mask[..., 37:] == 1).all())
 
-    def test_existing_audio_and_invalid_video_are_rejected(self):
+    def test_short_audio_keeps_samples_and_adds_only_missing_tail(self):
+        video = torch.randn(2, 24, 82, 2, 3)
+        audio = torch.randn(2, 32, 2, 401, dtype=torch.float16)
+        latent = {"samples": NestedTensor((video, audio)), "metadata": "retained"}
+        original = audio.clone()
+        out, = h3.MiniMaxH3AddAudio.execute(latent).result
+        out_video, out_audio = out["samples"].unbind()
+        self.assertIs(out_video, video)
+        self.assertEqual(out_audio.shape, (2, 32, 2, 462))
+        self.assertEqual(out_audio.dtype, audio.dtype)
+        torch.testing.assert_close(out_audio[..., :401], original)
+        self.assertTrue((out_audio[..., 401:] == 0).all())
+        self.assertNotIn("noise_mask", out)
+        self.assertEqual(out["metadata"], "retained")
+        torch.testing.assert_close(audio, original)
+
+    def test_padding_preserves_frozen_and_fractional_masks_without_stretching(self):
+        video = torch.randn(2, 24, 82, 2, 3)
+        audio = torch.randn(2, 32, 2, 401)
+        video_mask = torch.rand(2, 1, 82, 2, 3)
+        masks = (torch.zeros(1, 1, 1, 1), torch.rand(2, 1, 2, 401))
+        for mask in masks:
+            with self.subTest(mask_shape=mask.shape):
+                original = mask.clone()
+                latent = {"samples": NestedTensor((video, audio)),
+                          "noise_mask": NestedTensor((video_mask, mask))}
+                out, = h3.MiniMaxH3AddAudio.execute(latent).result
+                out_video_mask, out_audio_mask = out["noise_mask"].unbind()
+                self.assertIs(out_video_mask, video_mask)
+                torch.testing.assert_close(out_audio_mask[..., :401], mask.expand(2, 32, 2, 401))
+                self.assertTrue((out_audio_mask[..., 401:] == 1).all())
+                torch.testing.assert_close(mask, original)
+
+    def test_padding_with_video_only_mask_keeps_audio_unmasked(self):
+        video = torch.randn(1, 24, 7, 2, 3)
+        video_mask = torch.zeros(1, 1, 7, 2, 3)
+        audio = torch.randn(1, 32, 2, 20)
+        latent = {"samples": NestedTensor((video, audio)), "noise_mask": video_mask}
+        out, = h3.MiniMaxH3AddAudio.execute(latent).result
+        vm, am = out["noise_mask"].unbind()
+        self.assertIs(vm, video_mask)
+        self.assertTrue((am == 1).all())
+        self.assertEqual(am.shape[-1], 37)
+
+    def test_padding_allows_extension_and_join_after_early_audio_ending(self):
+        video = torch.randn(1, 24, 82, 2, 3)
+        audio = torch.randn(1, 32, 2, 401)
+        padded, = h3.MiniMaxH3AddAudio.execute({"samples": NestedTensor((video, audio))}).result
+        extension, _, overlap = h3.MiniMaxH3ExtendLatent.execute(padded, 56, 22).result
+        joined, frames = h3.MiniMaxH3JoinLatents.execute(padded, extension, overlap).result
+        joined_video, joined_audio = joined["samples"].unbind()
+        self.assertEqual(frames, 311)
+        self.assertEqual(h3.pixel_frames(joined_video.shape[2]), frames)
+        self.assertLessEqual(abs(joined_audio.shape[-1] - h3.audio_length(frames)), 1)
+        torch.testing.assert_close(joined_audio[..., :401], audio)
+
+    def test_full_length_and_longer_audio_pass_through(self):
         video = torch.zeros(1, 24, 7, 2, 3)
-        av = {"samples": NestedTensor((video, torch.ones(1, 32, 2, 37)))}
-        with self.assertRaisesRegex(ValueError, "already has an audio"):
+        for steps in (37, 50):
+            with self.subTest(steps=steps):
+                av = {"samples": NestedTensor((video, torch.ones(1, 32, 2, steps)))}
+                out, = h3.MiniMaxH3AddAudio.execute(av).result
+                self.assertIs(out, av)
+
+    def test_invalid_audio_and_video_are_rejected(self):
+        video = torch.zeros(1, 24, 7, 2, 3)
+        av = {"samples": NestedTensor((video, torch.ones(1, 8, 37)))}
+        with self.assertRaisesRegex(ValueError, "Expected H3 audio"):
             h3.MiniMaxH3AddAudio.execute(av)
         for node in (h3.MiniMaxH3AddAudio, h3.MiniMaxH3LatentInfo):
             with self.assertRaisesRegex(ValueError, "not a MiniMax H3 latent"):

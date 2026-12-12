@@ -15,7 +15,7 @@ from PIL.PngImagePlugin import PngInfo
 MAX_RESOLUTION = 16384
 
 #: Output formats offered by the save nodes, in menu order.
-FILETYPES = ("png", "jpg", "jpeg", "webp", "tiff", "bmp")
+FILETYPES = ("png", "jpg", "jpeg", "webp", "tiff", "bmp", "exr")
 
 #: Formats that cannot carry an alpha channel.
 _NO_ALPHA = (".jpg", ".jpeg", ".bmp")
@@ -112,14 +112,28 @@ def save_image_to_path(
     prompt=None,
     extra_pnginfo: dict | None = None,
     compress_level: int = 4,
+    bit_depth: str = "auto",
+    colorspace: str = "sRGB",
 ) -> Path:
     """Write a single [H,W,C] image tensor to an arbitrary filesystem path.
 
-    The format is taken from the path's extension; only PNG carries the workflow metadata.
+    The format is taken from the extension. PNG and EXR carry workflow metadata.
     """
+    suffix = path.suffix.lower()
+    filetype = suffix.lstrip(".") or "png"
+    from .image_formats import encode_high_depth, resolve_bit_depth
+
+    depth = resolve_bit_depth(filetype, bit_depth)
+    if colorspace not in ("sRGB", "linear", "linear ACEScg"):
+        raise ValueError(f"Unknown EXR input colorspace: {colorspace!r}.")
+    if depth != "8-bit":
+        encoded = encode_high_depth(image, filetype, depth, colorspace, prompt, extra_pnginfo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(encoded)
+        return path
+
     pil_image = tensor2pil(image)
     path.parent.mkdir(parents=True, exist_ok=True)
-    suffix = path.suffix.lower()
 
     if suffix in (".png", ""):
         pil_image.save(path, format="PNG", pnginfo=build_png_metadata(prompt, extra_pnginfo),

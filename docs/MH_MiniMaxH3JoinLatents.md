@@ -28,7 +28,11 @@ The H3 decoder works in windows that overlap by 5 frames and line up with reel b
 
 ## Audio
 
-The second take keeps all of its audio. The first take's audio is cut so the total is exactly the length H3 pairs with the joined frame count, which keeps picture and sound in step within one audio latent frame (25 ms).
+The first take's audio is cut at the **same timestamp as the video**: `(first_frames - overlap) / 24` seconds, rounded to the nearest 40 Hz audio latent frame. The second take's audio starts there. Its duration does not affect where the join happens.
+
+This matters with external or frozen audio: the audio stream can end before its video does. An early ending stays early in the joined result, without replaying the overlap or stretching the audio to fill the video. Audio extending beyond the final video is trimmed. Frame-rate rounding can leave a full-length stream one audio latent frame (25 ms) shorter than the video.
+
+If the first take's audio ends **before the join timestamp**, the node reports the gap instead of silently moving the second take's audio earlier. Fill that gap before joining. Zero-filled audio latents are not guaranteed to decode to silence, so the node does not invent padding.
 
 Join the latents and decode once rather than decoding each take and gluing the results: decoding audio pieces separately smears about half a second around the seam, because the decoder needs context on both sides of every sample.
 
