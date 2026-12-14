@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+import time
 import uuid
 
 import folder_paths
@@ -60,21 +61,41 @@ def _destination(prefix, values):
     text = os.path.expandvars(os.path.expanduser(str(prefix).strip().strip('"')))
     if not text or text.endswith(("/", "\\")) or Path(text).name in ("", ".", ".."):
         raise ValueError("filename_prefix must include a filename, not just a directory.")
-    path = Path(text)
-    if not path.is_absolute():
-        path = Path(folder_paths.get_output_directory()) / path
-    path = Path(os.path.abspath(path))
-    anchor = Path(path.anchor)
     width = height = 0
     if "images" in values and len(values["images"]):
         height, width = values["images"][0].shape[:2]
     elif "video" in values:
         width, height = values["video"].get_dimensions()
-    # The native resolver keeps its formatting and counter logic, rooted at the user's drive
-    # or UNC share instead of ComfyUI output. Its path traversal guard remains enabled.
-    parent, name, counter, _, _ = folder_paths.get_save_image_path(
-        str(path.relative_to(anchor)), str(anchor), width, height)
-    return Path(parent), name, counter
+    # Match native filename substitutions without sending the external destination through
+    # its output-folder containment check. Mapped drives, UNC shares and junctions can resolve
+    # to a different root/spelling there. The user's chosen destination is intentional here.
+    now = time.localtime()
+    replacements = {"width": str(width), "height": str(height), "year": str(now.tm_year),
+                    "month": f"{now.tm_mon:02}", "day": f"{now.tm_mday:02}",
+                    "hour": f"{now.tm_hour:02}", "minute": f"{now.tm_min:02}",
+                    "second": f"{now.tm_sec:02}"}
+    for token, value in replacements.items():
+        text = text.replace(f"%{token}%", value)
+    path = Path(text)
+    if not path.is_absolute():
+        path = Path(folder_paths.get_output_directory()) / path
+    path = Path(os.path.abspath(path))
+    parent, name = path.parent, path.name
+    parent.mkdir(parents=True, exist_ok=True)
+    # Preserve the native counter convention; _reserve still provides the actual exclusive
+    # collision protection when another execution chooses a name at the same time.
+    counter = 1
+    prefix = os.path.normcase(name + "_")
+    with os.scandir(parent) as entries:
+        for entry in entries:
+            if os.path.normcase(entry.name[:len(prefix)]) != prefix:
+                continue
+            try:
+                number = int(entry.name[len(prefix):].split(".")[0].split("_")[0])
+            except ValueError:
+                continue
+            counter = max(counter, number + 1)
+    return parent, name, counter
 
 
 def _entries(value):

@@ -128,6 +128,37 @@ class PathSaverTests(unittest.TestCase):
         result = m.SaveImageToPath.execute(self.images, "relative/image", PNG)
         self.assertEqual(Path(result.ui["mh_saved_paths"][0]), self.output / "relative" / "image_00001.png")
 
+    def test_external_destination_never_uses_native_containment_resolver(self):
+        original = folder_paths.get_save_image_path
+
+        def staging_only(prefix, output_dir, *dimensions):
+            # Regression: the old implementation called this with a drive/UNC root.
+            # Only native staging inside ComfyUI output may use the guarded resolver.
+            if Path(output_dir) != self.output or not str(prefix).startswith(".mh_path_"):
+                raise AssertionError("External destination reached native containment resolver")
+            return original(prefix, output_dir, *dimensions)
+
+        with patch.object(folder_paths, "get_save_image_path", side_effect=staging_only):
+            image = self.save_image()
+            latent = m.SaveLatentToPath.execute({"samples": torch.ones(1, 4, 2, 3)},
+                                               str(self.external / "latent"))
+        self.assertTrue(Path(image.ui["mh_saved_paths"][0]).exists())
+        self.assertTrue(Path(latent.ui["mh_saved_paths"][0]).exists())
+
+    def test_destination_tokens_and_counter_match_native_convention(self):
+        fixed = m.time.struct_time((2026, 12, 14, 9, 8, 7, 0, 348, -1))
+        with patch.object(m.time, "localtime", return_value=fixed):
+            parent, name, counter = m._destination(
+                str(self.external / "%year%-%month%-%day%" / "frame_%width%_%height%_%hour%%minute%%second%"),
+                {"images": self.images})
+            self.assertEqual(parent, self.external / "2026-12-14")
+            self.assertEqual(name, "frame_16_16_090807")
+            self.assertEqual(counter, 1)
+            (parent / f"{name}_00012_.mp4").write_bytes(b"existing video")
+            (parent / f"{name}_00003.png").write_bytes(b"existing image")
+            (parent / f"{name}_unrelated.png").write_bytes(b"not numbered")
+            self.assertEqual(m._destination(str(parent / name), {})[2], 13)
+
     def test_image_exr_and_animated_avif_use_native_formats(self):
         for format in (
             {"format": "exr", "bit_depth": "16-bit float", "input_color_space": "linear ACEScg"},
