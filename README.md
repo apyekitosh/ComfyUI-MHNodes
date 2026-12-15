@@ -42,6 +42,8 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Extend MiniMax H3 Latent** | `MHNodes/minimax` | Continues a take by masking: keeps its tail fixed, generates the frames after it. |
 | **Refine MiniMax H3 Latent** | `MHNodes/minimax` | Replaces an existing continuation's overlap with the refined previous tail, masking it for a second pass. |
 | **Join MiniMax H3 Latents** | `MHNodes/minimax` | Joins a take and its continuation into one latent, cut on a reel boundary. |
+| **Split H3 Latent to List** | `MHNodes/minimax` | Splits an H3 latent into overlapping clips with a preview picker and one caption per clip. |
+| **Merge H3 Latent List** | `MHNodes/minimax` | Reassembles the processed clips in order using the split node's segment map. Later clips supply the overlap. |
 | **Load Video - Input** | `MHNodes/video` | Loads a range of frames + audio from an input video. Previews only that range. |
 | **Load Video - Path** | `MHNodes/video` | The same, from any path on disk; ProRes and the like get a preview copy. |
 | **Load Images - Path** | `MHNodes/video` | Loads an image sequence from a folder, in name order, with the same range preview. |
@@ -57,6 +59,22 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Load Latent from Path** | `MHNodes/latent` | Loads a saved latent from an absolute path on the Comfy server, without a preview. Supports plain and joint audio-video latents. |
 
 Per-node documentation lives in [`docs/`](docs).
+
+### Caption and reassemble H3 segments
+
+Connect an H3 latent to **Split H3 Latent to List** and click **Load segments**. Set the
+clip length to 22, 39, 56, … frames and the overlap to 5, 22, 39, … frames, with overlap
+below the clip length. The last clip ends at the source's last frame.
+
+Choose a segment to edit its caption. Connect the H3 video VAE to use **Preview segment**
+and optionally the H3 audio VAE to hear the clip. **Decode all** prepares every missing
+preview. Selecting a clip with a preview plays its cached file from ComfyUI's temp folder.
+Captions save with the workflow and the `captions` list matches the `latents` list, including
+blank captions.
+
+Connect `segment_map` directly to **Merge H3 Latent List**. Feed the processed `latents`
+to Merge in the original order, with the same clip lengths and audio layout. Merge uses
+the later clip at each overlap.
 
 ## Installation
 
