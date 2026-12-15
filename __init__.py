@@ -37,7 +37,9 @@ from .nodes import (
     MiniMaxH3AddLatentGuide,
     MiniMaxH3AddAudio,
     MiniMaxH3ExtendLatent,
+    MiniMaxH3ExtendLatentAdvanced,
     MiniMaxH3JoinLatents,
+    MiniMaxH3JoinLatentsAdvanced,
     MiniMaxH3LatentInfo,
     MiniMaxH3RefineLatent,
     ModelCompatibleInt,
@@ -136,6 +138,8 @@ class MHNodesExtension(ComfyExtension):
             MaskTrackStitch,
             VAEDecodeDirectory,
             BlockifyMaskToGrid,
+            MiniMaxH3ExtendLatentAdvanced,
+            MiniMaxH3JoinLatentsAdvanced,
         ]
 
 

@@ -543,3 +543,250 @@ class MiniMaxH3RefineLatent(io.ComfyNode):
         out["samples"] = join_parts(new_video, new_audio)
         out["noise_mask"] = join_parts(video_mask, audio_mask)
         return io.NodeOutput(out, overlap)
+
+
+# ---------------------------------------------------------------- both ends
+
+#: Generated frames needed between two kept clips: the previous clip ends partway into a reel
+#: ([1][4]), so the shortest bridge is the [4][4][4] that finishes it.
+BRIDGE_FRAMES = 12
+
+
+def _both_ends(previous, next_, what):
+    """(video, audio) for each connected side, checked against each other."""
+    if previous is None and next_ is None:
+        raise ValueError(f"{what} needs previous_latent, next_latent, or both.")
+    prev = split(previous, "previous_latent") if previous is not None else None
+    nxt = split(next_, "next_latent") if next_ is not None else None
+    if prev is not None and nxt is not None:
+        a, b = prev[0], nxt[0]
+        if a.shape[0] != b.shape[0] or a.shape[3:] != b.shape[3:]:
+            raise ValueError(f"The latents differ in size: {tuple(a.shape)} and {tuple(b.shape)}.")
+        if (prev[1] is None) != (nxt[1] is None):
+            raise ValueError("One latent has audio and the other doesn't.")
+    return prev, nxt
+
+
+def _min_length(start: int, end: int, both: bool) -> int:
+    # With one side, the new frames are whole reels; with two, they first finish the previous
+    # clip's open reel and the next clip starts a fresh one.
+    return start + end + (BRIDGE_FRAMES if both else REEL_FRAMES)
+
+
+def _next_audio_start(length: int, end: int) -> int:
+    """Where the next clip's audio begins inside a new latent of `length` frames."""
+    return round((length - end) * AUDIO_PER_FRAME)
+
+
+def _overlap_inputs():
+    return [
+        _grid_input("start_overlap", 22, "Frames kept from the end of previous_latent: 5, 22, "
+                                         "39... (17n + 5). Ignored without it."),
+        _grid_input("end_overlap", 22, "Frames kept from the start of next_latent: 5, 22, "
+                                       "39... (17n + 5). Ignored without it."),
+    ]
+
+
+class MiniMaxH3ExtendLatentAdvanced(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="MH_MiniMaxH3ExtendLatentAdvanced",
+            display_name="Extend H3 Latent Advanced",
+            category="MHNodes/minimax",
+            description=(
+                "Extend MiniMax H3 Latent, to either side or both: the end of previous_latent "
+                "starts the new latent, the start of next_latent ends it, both held fixed by a "
+                "noise mask, and only the frames between are generated. Connect one side to "
+                "continue or to lead into a clip; both to fill the gap between two.\n\n"
+                "Both kept clips sit on reel boundaries, so the result is a valid H3 length. Join "
+                "H3 Latents Advanced puts it all back together."
+            ),
+            inputs=[
+                io.Latent.Input("previous_latent", optional=True,
+                                tooltip="The clip before. Its end opens the new latent."),
+                io.Latent.Input("next_latent", optional=True,
+                                tooltip="The clip after. Its start closes the new latent."),
+                *_overlap_inputs(),
+                _grid_input("length", 56, "Total frames of the new latent, kept overlaps "
+                                          "included: 5, 22, 39... (17n + 5). At least 12 more "
+                                          "than both overlaps together, or 17 more than one."),
+            ],
+            outputs=[
+                io.Latent.Output(id="latent", display_name="latent",
+                                 tooltip="Kept clips, masked, around new frames to generate."),
+                io.Int.Output(id="length", display_name="length",
+                              tooltip="Frames actually used, after snapping to the grid."),
+                io.Int.Output(id="start_overlap", display_name="start_overlap",
+                              tooltip="Frames actually kept from previous_latent; 0 without it."),
+                io.Int.Output(id="end_overlap", display_name="end_overlap",
+                              tooltip="Frames actually kept from next_latent; 0 without it."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, start_overlap, end_overlap, length, previous_latent=None,
+                next_latent=None) -> io.NodeOutput:
+        prev, nxt = _both_ends(previous_latent, next_latent, "Extend H3 Latent Advanced")
+        reference = (prev or nxt)[0]
+        batch, channels, _, height, width = reference.shape
+
+        # Wired values snap down onto the grid, and no overlap is longer than its clip.
+        start = end = 0
+        if prev is not None:
+            prev_frames = pixel_frames(prev[0].shape[2])
+            start = snap_down(min(snap_down(start_overlap, "start_overlap"), prev_frames),
+                              "start_overlap")
+        if nxt is not None:
+            next_frames = pixel_frames(nxt[0].shape[2])
+            end = snap_down(min(snap_down(end_overlap, "end_overlap"), next_frames), "end_overlap")
+        length = snap_down(length, "length")
+        both = prev is not None and nxt is not None
+        smallest = _min_length(start, end, both)
+        if length < smallest:
+            kept = f"{start} + {end}-frame overlaps" if both else f"a {start or end}-frame overlap"
+            raise ValueError(f"length {length} leaves no room for new frames after {kept}. The "
+                             f"smallest length that adds any is {smallest}.")
+
+        total = latent_frames_for(length)
+        video = reference.new_zeros((batch, channels, total, height, width))
+        video_mask = reference.new_ones((batch, 1, total, height, width))
+        if prev is not None:
+            kept = latent_frames_for(start)
+            video[:, :, :kept] = prev[0][:, :, -kept:]
+            video_mask[:, :, :kept] = 0.0
+        if nxt is not None:
+            # The next clip's opening: it starts on a reel boundary, and the frames after it in
+            # the original never affected it, so it is exact here too.
+            kept = latent_frames_for(end)
+            video[:, :, total - kept:] = nxt[0][:, :, :kept]
+            video_mask[:, :, total - kept:] = 0.0
+
+        audio = audio_mask = None
+        template = (prev or nxt)[1]
+        if template is not None:
+            audio_total = audio_length(length)
+            audio = template.new_zeros(template.shape[:-1] + (audio_total,))
+            audio_mask = template.new_ones((batch, 1) + tuple(template.shape[2:-1]) + (audio_total,))
+            if prev is not None:
+                # From the same instant as the picture, to the nearest audio latent frame.
+                tail = prev[1][..., round((prev_frames - start) * AUDIO_PER_FRAME):]
+                count = min(tail.shape[-1], audio_total)
+                audio[..., :count] = tail[..., :count]
+                audio_mask[..., :count] = 0.0
+            if nxt is not None:
+                begin = _next_audio_start(length, end)
+                head = nxt[1][..., :audio_total - begin]
+                audio[..., begin:begin + head.shape[-1]] = head
+                audio_mask[..., begin:begin + head.shape[-1]] = 0.0
+
+        out = {"samples": join_parts(video, audio), "noise_mask": join_parts(video_mask, audio_mask)}
+        return io.NodeOutput(out, length, start, end)
+
+
+class MiniMaxH3JoinLatentsAdvanced(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="MH_MiniMaxH3JoinLatentsAdvanced",
+            display_name="Join H3 Latents Advanced",
+            category="MHNodes/minimax",
+            description=(
+                "Puts a latent made by Extend H3 Latent Advanced back between the clips it was "
+                "made from: previous_latent up to where its overlap begins, the new latent whole, "
+                "then next_latent from where its overlap ends. Either side may be left out, as it "
+                "was for the extend. Every seam falls on the reel structure the clips already "
+                "share, so the result is a valid H3 length."
+            ),
+            inputs=[
+                io.Latent.Input("new_latent", tooltip="The sampled result of the extend."),
+                io.Latent.Input("previous_latent", optional=True),
+                io.Latent.Input("next_latent", optional=True),
+                *_overlap_inputs(),
+            ],
+            outputs=[
+                io.Latent.Output(id="samples", display_name="samples"),
+                io.Int.Output(id="frames", display_name="frames",
+                              tooltip="Pixel frames in the joined latent."),
+            ],
+        )
+
+    @classmethod
+    def execute(cls, new_latent, start_overlap, end_overlap, previous_latent=None,
+                next_latent=None) -> io.NodeOutput:
+        prev, nxt = _both_ends(previous_latent, next_latent, "Join H3 Latents Advanced")
+        new_video, new_audio = split(new_latent, "new_latent")
+        reference = (prev or nxt)[0]
+        if new_video.shape[0] != reference.shape[0] or new_video.shape[3:] != reference.shape[3:]:
+            raise ValueError(f"new_latent is {tuple(new_video.shape)} but the clips are "
+                             f"{tuple(reference.shape)}.")
+        if (new_audio is None) != ((prev or nxt)[1] is None):
+            raise ValueError("new_latent and the clips disagree on having audio.")
+        length = pixel_frames(new_video.shape[2])
+
+        for value, name, side in ((start_overlap, "start_overlap", prev),
+                                  (end_overlap, "end_overlap", nxt)):
+            if side is not None and not valid_tail(value):
+                raise ValueError(f"{name} {value} is not a valid overlap (5, 22, 39...). Connect "
+                                 f"the extend node's {name} output.")
+        start = start_overlap if prev is not None else 0
+        end = end_overlap if nxt is not None else 0
+        if length < _min_length(start, end, prev is not None and nxt is not None):
+            raise ValueError(f"new_latent is {length} frames, too short to hold these overlaps.")
+
+        videos, keep_frames, rest_frames = [], 0, 0
+        if prev is not None:
+            prev_frames = pixel_frames(prev[0].shape[2])
+            if start > prev_frames:
+                raise ValueError(f"start_overlap {start} is longer than previous_latent "
+                                 f"({prev_frames} frames).")
+            # A 17n+5 clip minus a 17k+5 overlap leaves whole reels: a clean cut.
+            keep_frames = prev_frames - start
+            videos.append(prev[0][:, :, :prev[0].shape[2] - latent_frames_for(start)])
+        videos.append(new_video)
+        if nxt is not None:
+            next_frames = pixel_frames(nxt[0].shape[2])
+            if end > next_frames:
+                raise ValueError(f"end_overlap {end} is longer than next_latent "
+                                 f"({next_frames} frames).")
+            # The new latent ends on next's own opening, kept exactly, so next simply carries on
+            # from there: its remaining latent frames follow the [1][4] they were made after.
+            rest_frames = next_frames - end
+            videos.append(nxt[0][:, :, latent_frames_for(end):])
+        total = keep_frames + length + rest_frames
+        video = torch.cat(videos, dim=2)
+
+        audio = None
+        if new_audio is not None:
+            # As Join MiniMax H3 Latents does it: each stream starts at its VIDEO seam, short audio
+            # stays short rather than moving a splice, and nothing is padded at the end.
+            streams = [s[1] for s in (prev, nxt) if s is not None] + [new_audio]
+            if any(s.shape[:-1] != streams[0].shape[:-1] for s in streams):
+                raise ValueError("The latents' audio streams have different non-temporal dimensions.")
+            parts, keep_audio = [], 0
+            if prev is not None:
+                # The same rounded instant the extend took the previous clip's audio from, so the
+                # new latent's audio carries straight on from it.
+                keep_audio = audio_length(keep_frames)
+                if prev[1].shape[-1] < keep_audio:
+                    raise ValueError(
+                        "previous_latent's audio ends before the join timestamp "
+                        f"({prev[1].shape[-1] / AUDIO_LATENTS_PER_SECOND:.3f}s versus "
+                        f"{keep_frames / FPS:.3f}s). Fill that audio gap before joining; "
+                        "concatenating would shift the new frames out of sync."
+                    )
+                parts.append(prev[1][..., :keep_audio])
+            room = audio_length(total) - keep_audio
+            if nxt is not None:
+                # The new latent's audio up to where it holds next's opening -- the point its
+                # generated sound was made to lead into -- then next's own audio from its start.
+                bridge = _next_audio_start(length, end)
+                if new_audio.shape[-1] < bridge:
+                    raise ValueError("new_latent's audio ends before next_latent's opening.")
+                parts.append(new_audio[..., :bridge])
+                parts.append(nxt[1][..., :max(0, room - bridge)])
+            else:
+                parts.append(new_audio[..., :room])
+            audio = torch.cat(parts, dim=-1)
+
+        return io.NodeOutput({"samples": join_parts(video, audio)}, total)

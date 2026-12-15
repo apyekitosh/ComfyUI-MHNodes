@@ -41,6 +41,8 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Add Audio to H3 Latent** | `MHNodes/minimax` | Adds missing audio or pads a short H3 audio stream, preserving existing samples and masks. |
 | **Extend MiniMax H3 Latent** | `MHNodes/minimax` | Continues a take by masking: keeps its tail fixed, generates the frames after it. |
 | **Refine MiniMax H3 Latent** | `MHNodes/minimax` | Replaces an existing continuation's overlap with the refined previous tail, masking it for a second pass. |
+| **Extend H3 Latent Advanced** | `MHNodes/minimax` | Extend to either side or both: fills before, after, or the gap between two clips. |
+| **Join H3 Latents Advanced** | `MHNodes/minimax` | Puts an advanced extend back between the clips it was made from. |
 | **Join MiniMax H3 Latents** | `MHNodes/minimax` | Joins a take and its continuation into one latent, cut on a reel boundary. |
 | **Split H3 Latent to List** | `MHNodes/minimax` | Splits an H3 latent into overlapping clips with a preview picker and one caption per clip. |
 | **Merge H3 Latent List** | `MHNodes/minimax` | Reassembles the processed clips in order using the split node's segment map. Later clips supply the overlap. |
