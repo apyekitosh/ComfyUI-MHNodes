@@ -790,3 +790,90 @@ class MiniMaxH3JoinLatentsAdvanced(io.ComfyNode):
             audio = torch.cat(parts, dim=-1)
 
         return io.NodeOutput({"samples": join_parts(video, audio)}, total)
+
+
+def _trim_mask(mask, steps, start, end, audio=False):
+    """Cut a noise mask to [start, end) of a stream that is `steps` latent frames long."""
+    import comfy.utils
+
+    if audio:  # [B, 1, 2, T]: time is the last axis
+        if mask.shape[-1] == 1:
+            return mask
+        if mask.shape[-1] != steps:
+            mask = comfy.utils.reshape_mask(mask.float(), (1, 1, *mask.shape[2:-1], steps))
+        return mask[..., start:end]
+    # As in ComfyUI's mask preparation, video masks below rank five share one batch axis.
+    temporal = mask if mask.ndim == 5 else mask.reshape(1, 1, -1, *mask.shape[-2:])
+    if temporal.shape[2] == 1:
+        return mask
+    if temporal.shape[2] != steps:
+        temporal = comfy.utils.reshape_mask(temporal.float(), (1, 1, steps, *temporal.shape[-2:]))
+    return temporal[:, :, start:end]
+
+
+class MiniMaxH3TrimLatent(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="MH_MiniMaxH3TrimLatent",
+            display_name="Trim MiniMax H3 Latent",
+            category="MHNodes/minimax",
+            description=(
+                "Keeps the frames from start to end of an H3 latent, both counted from the "
+                "source's first frame. Start falls on a reel boundary (0, 17, 34...) and end on "
+                "a valid H3 length (5, 22, 39...), so the result is a valid 17n + 5 take that "
+                "decodes exactly like those frames of the source. Audio and noise masks are "
+                "trimmed to match."
+            ),
+            inputs=[
+                io.Latent.Input("latent"),
+                io.Int.Input("start", default=0, min=0, max=9979, step=REEL_FRAMES,
+                              tooltip="First frame kept: 0, 17, 34... (17n)."),
+                _grid_input("end", 9984, "Frame where the trim stops, not included, counted "
+                                         "from the source's first frame: 5, 22, 39... "
+                                         "(17n + 5). Limited to the source's length."),
+            ],
+            outputs=[io.Latent.Output(id="latent", display_name="latent")],
+        )
+
+    @classmethod
+    def execute(cls, latent, start, end) -> io.NodeOutput:
+        video, audio = split(latent, "latent")
+        source_frames = pixel_frames(video.shape[2])
+        if not valid_tail(source_frames):
+            raise ValueError(f"The latent has {source_frames} frames; trimming needs a valid H3 "
+                             f"length of 5, 22, 39... (17n + 5).")
+
+        # Wired values can be anything: snap them onto the grid, and stop at the source's end.
+        start = max(start, 0) // REEL_FRAMES * REEL_FRAMES
+        end = snap_down(min(snap_down(end, "end"), source_frames), "end")
+        if end <= start:
+            raise ValueError(f"end {end} must be after start {start}. The shortest trim from "
+                             f"{start} ends at {start + 5}, and the source has {source_frames} "
+                             f"frames.")
+
+        first = start // REEL_FRAMES * REEL_LATENTS
+        last = first + latent_frames_for(end - start)
+        new_video = video[:, :, first:last]
+
+        new_audio = audio_start = audio_end = None
+        if audio is not None:
+            audio_start = min(round(start * AUDIO_PER_FRAME), audio.shape[-1])
+            # Trimming to the source's end keeps any audio that runs past the picture.
+            audio_end = audio.shape[-1] if end == source_frames else min(
+                round(end * AUDIO_PER_FRAME), audio.shape[-1])
+            new_audio = audio[..., audio_start:audio_end]
+
+        out = latent.copy()
+        out["samples"] = join_parts(new_video, new_audio)
+        mask = latent.get("noise_mask")
+        if mask is not None:
+            video_mask, audio_mask = mask, None
+            if getattr(mask, "is_nested", False):
+                parts = mask.unbind()
+                video_mask, audio_mask = parts[0], (parts[1] if len(parts) > 1 else None)
+            video_mask = _trim_mask(video_mask, video.shape[2], first, last)
+            if audio_mask is not None and audio is not None:
+                audio_mask = _trim_mask(audio_mask, audio.shape[-1], audio_start, audio_end, audio=True)
+            out["noise_mask"] = join_parts(video_mask, audio_mask if new_audio is not None else None)
+        return io.NodeOutput(out)

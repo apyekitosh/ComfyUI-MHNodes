@@ -158,5 +158,66 @@ class AddAudioTests(unittest.TestCase):
                 node.execute({"samples": torch.zeros(1, 16, 2, 3)})
 
 
+class TrimTests(unittest.TestCase):
+    def setUp(self):
+        # 27 latent frames = 90 pixel frames; 155 audio frames runs a little past the picture.
+        self.video = torch.randn(1, 24, 27, 2, 3)
+        self.audio = torch.randn(1, 32, 2, 155)
+
+    def trim(self, latent, start, end):
+        out, = h3.MiniMaxH3TrimLatent.execute(latent, start, end).result
+        return out
+
+    def test_video_and_audio_cut_on_the_same_frames(self):
+        latent = {"samples": NestedTensor((self.video, self.audio)), "batch_index": [3]}
+        out = self.trim(latent, 17, 56)
+        video, audio = out["samples"].unbind()
+        torch.testing.assert_close(video, self.video[:, :, 5:17])
+        self.assertEqual(h3.pixel_frames(video.shape[2]), 39)
+        torch.testing.assert_close(audio, self.audio[..., 28:93])
+        self.assertEqual(out["batch_index"], [3])
+        self.assertNotIn("noise_mask", out)
+
+    def test_video_only_and_whole_range(self):
+        out = self.trim({"samples": self.video}, 0, 90)
+        torch.testing.assert_close(out["samples"], self.video)
+        out = self.trim({"samples": self.video}, 85, 90)
+        torch.testing.assert_close(out["samples"], self.video[:, :, 25:27])
+
+    def test_end_is_limited_to_the_source_and_keeps_trailing_audio(self):
+        out = self.trim({"samples": NestedTensor((self.video, self.audio))}, 34, 9984)
+        video, audio = out["samples"].unbind()
+        torch.testing.assert_close(video, self.video[:, :, 10:])
+        torch.testing.assert_close(audio, self.audio[..., 57:])
+
+    def test_wired_values_snap_down(self):
+        out = self.trim({"samples": self.video}, 20, 60)
+        torch.testing.assert_close(out["samples"], self.video[:, :, 5:17])
+
+    def test_masks_follow_the_trim(self):
+        video_mask = torch.rand(1, 1, 27, 2, 3)
+        audio_mask = torch.rand(1, 1, 2, 155)
+        latent = {"samples": NestedTensor((self.video, self.audio)),
+                  "noise_mask": NestedTensor((video_mask, audio_mask))}
+        out = self.trim(latent, 17, 56)
+        trimmed_video, trimmed_audio = out["noise_mask"].unbind()
+        torch.testing.assert_close(trimmed_video, video_mask[:, :, 5:17])
+        torch.testing.assert_close(trimmed_audio, audio_mask[..., 28:93])
+
+        still = torch.rand(1, 2, 3)
+        out = self.trim({"samples": self.video, "noise_mask": still}, 17, 56)
+        self.assertIs(out["noise_mask"], still)
+
+        frames = torch.rand(27, 2, 3)
+        out = self.trim({"samples": self.video, "noise_mask": frames}, 17, 56)
+        torch.testing.assert_close(out["noise_mask"], frames[5:17].reshape(1, 1, 12, 2, 3))
+
+    def test_rejects_empty_ranges_and_invalid_sources(self):
+        with self.assertRaisesRegex(ValueError, "must be after start"):
+            self.trim({"samples": self.video}, 34, 22)
+        with self.assertRaisesRegex(ValueError, "valid H3 length"):
+            self.trim({"samples": torch.randn(1, 24, 5, 2, 3)}, 0, 5)
+
+
 if __name__ == "__main__":
     unittest.main()

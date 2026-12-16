@@ -22,6 +22,7 @@ from .minimax_h3 import (
     MiniMaxH3JoinLatentsAdvanced,
     MiniMaxH3LatentInfo,
     MiniMaxH3RefineLatent,
+    MiniMaxH3TrimLatent,
 )
 from .model_int import ModelCompatibleInt
 from .morphology import ErodeDilate
@@ -79,6 +80,7 @@ __all__ = [
     "MiniMaxH3JoinLatentsAdvanced",
     "MiniMaxH3LatentInfo",
     "MiniMaxH3RefineLatent",
+    "MiniMaxH3TrimLatent",
     "ModelCompatibleInt",
     "PadFrameCount",
     "PadFrameCountAdvanced",

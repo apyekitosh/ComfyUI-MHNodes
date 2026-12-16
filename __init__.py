@@ -41,6 +41,7 @@ from .nodes import (
     MiniMaxH3JoinLatentsAdvanced,
     MiniMaxH3LatentInfo,
     MiniMaxH3RefineLatent,
+    MiniMaxH3TrimLatent,
     ModelCompatibleInt,
     PadFrameCount,
     PadFrameCountAdvanced,
@@ -136,6 +137,7 @@ class MHNodesExtension(ComfyExtension):
             BlockifyMaskToGrid,
             MiniMaxH3ExtendLatentAdvanced,
             MiniMaxH3JoinLatentsAdvanced,
+            MiniMaxH3TrimLatent,
         ]
 
 

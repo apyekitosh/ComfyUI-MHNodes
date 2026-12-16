@@ -44,6 +44,7 @@ Simple, general-purpose custom nodes for ComfyUI, built on the V3 node API
 | **Extend H3 Latent Advanced** | `MHNodes/minimax` | Extend to either side or both: fills before, after, or the gap between two clips. |
 | **Join H3 Latents Advanced** | `MHNodes/minimax` | Puts an advanced extend back between the clips it was made from. |
 | **Join MiniMax H3 Latents** | `MHNodes/minimax` | Joins a take and its continuation into one latent, cut on a reel boundary. |
+| **Trim MiniMax H3 Latent** | `MHNodes/minimax` | Keeps the frames between start and end, cut on reel boundaries, with audio and masks. |
 | **Load Video - Input** | `MHNodes/video` | Loads a range of frames + audio from an input video. Previews only that range. |
 | **Load Video - Path** | `MHNodes/video` | The same, from any path on disk; ProRes and the like get a preview copy. |
 | **Load Images - Path** | `MHNodes/video` | Loads an image sequence from a folder, in name order, with the same range preview. |
