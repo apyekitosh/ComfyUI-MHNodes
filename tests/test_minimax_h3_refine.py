@@ -157,5 +157,65 @@ class RefineLatentTests(unittest.TestCase):
         self.assertEqual([item.id for item in schema.outputs], ["latent", "overlap"])
 
 
+class ExtendAdvancedCurrentTests(unittest.TestCase):
+    extend = staticmethod(h3.MiniMaxH3ExtendLatentAdvanced.execute)
+
+    def test_previous_only_matches_refine(self):
+        previous, current = latent(73, 1000, audio=True), latent(56, audio=True)
+        current["batch_index"] = [4, 5]
+        out, length, start, end = self.extend(22, 22, 5, previous_latent=previous,
+                                              current_latent=current).result
+        refined, overlap = h3.MiniMaxH3RefineLatent.execute(previous, current, 22).result
+        self.assertEqual((length, start, end, overlap), (56, 22, 0, 22))
+        self.assertEqual(out["batch_index"], [4, 5])
+        for mine, theirs in zip(out["samples"].unbind(), refined["samples"].unbind()):
+            torch.testing.assert_close(mine, theirs)
+        for mine, theirs in zip(out["noise_mask"].unbind(), refined["noise_mask"].unbind()):
+            torch.testing.assert_close(mine, theirs.expand_as(mine))
+
+    def test_both_sides_keep_the_current_samples_between(self):
+        previous, nxt, current = latent(39, 1000, True), latent(39, 2000, True), latent(73, 0, True)
+        out, length, start, end = self.extend(22, 5, 9999, previous_latent=previous,
+                                              next_latent=nxt, current_latent=current).result
+        self.assertEqual((length, start, end), (73, 22, 5))
+        video, audio = out["samples"].unbind()
+        source, sound = current["samples"].unbind()
+        prev_video, prev_audio = previous["samples"].unbind()
+        next_video, next_audio = nxt["samples"].unbind()
+        torch.testing.assert_close(video[:, :, :7], prev_video[:, :, -7:])
+        torch.testing.assert_close(video[:, :, 7:-2], source[:, :, 7:-2])
+        torch.testing.assert_close(video[:, :, -2:], next_video[:, :, :2])
+        video_mask, audio_mask = out["noise_mask"].unbind()
+        self.assertTrue((video_mask[:, :, :7] == 0).all() and (video_mask[:, :, -2:] == 0).all())
+        self.assertTrue((video_mask[:, :, 7:-2] == 1).all())
+
+        self.assertEqual(audio.shape, sound.shape)
+        head = round((39 - 22) * h3.AUDIO_PER_FRAME)
+        torch.testing.assert_close(audio[..., :37], prev_audio[..., head:head + 37])
+        begin = h3._next_audio_start(73, 5)
+        torch.testing.assert_close(audio[..., begin:], next_audio[..., :audio.shape[-1] - begin])
+        torch.testing.assert_close(audio[..., 37:begin], sound[..., 37:begin])
+        self.assertTrue((audio_mask[..., 37:begin] == 1).all())
+        self.assertTrue((audio_mask[..., begin:] == 0).all())
+
+    def test_join_advanced_puts_a_refined_extension_back(self):
+        previous, nxt, current = latent(39, 1000), latent(39, 2000), latent(73)
+        out, length, start, end = self.extend(22, 22, 5, previous_latent=previous,
+                                              next_latent=nxt, current_latent=current).result
+        joined, frames = h3.MiniMaxH3JoinLatentsAdvanced.execute(
+            out, start, end, previous_latent=previous, next_latent=nxt).result
+        self.assertEqual(frames, 39 - 22 + 73 + 39 - 22)
+
+    def test_rejects_mismatched_or_too_short_current(self):
+        previous = latent(39)
+        wrong_size = {"samples": torch.zeros(2, 24, 12, 4, 3)}
+        with self.assertRaisesRegex(ValueError, "Upscale it first"):
+            self.extend(22, 22, 5, previous_latent=previous, current_latent=wrong_size)
+        with self.assertRaisesRegex(ValueError, "all have audio, or none"):
+            self.extend(22, 22, 5, previous_latent=previous, current_latent=latent(56, audio=True))
+        with self.assertRaisesRegex(ValueError, "smallest length"):
+            self.extend(22, 22, 5, previous_latent=previous, current_latent=latent(22))
+
+
 if __name__ == "__main__":
     unittest.main()

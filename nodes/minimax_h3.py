@@ -600,7 +600,11 @@ class MiniMaxH3ExtendLatentAdvanced(io.ComfyNode):
                 "noise mask, and only the frames between are generated. Connect one side to "
                 "continue or to lead into a clip; both to fill the gap between two.\n\n"
                 "Both kept clips sit on reel boundaries, so the result is a valid H3 length. Join "
-                "H3 Latents Advanced puts it all back together."
+                "H3 Latents Advanced puts it all back together.\n\n"
+                "Connect current_latent to prepare an existing extension for another pass, as "
+                "Refine MiniMax H3 Latent does: its samples are kept instead of empty frames, its "
+                "length replaces length, and its overlaps are replaced with the (refined) clips "
+                "around it and masked."
             ),
             inputs=[
                 io.Latent.Input("previous_latent", optional=True,
@@ -610,7 +614,12 @@ class MiniMaxH3ExtendLatentAdvanced(io.ComfyNode):
                 *_overlap_inputs(),
                 _grid_input("length", 56, "Total frames of the new latent, kept overlaps "
                                           "included: 5, 22, 39... (17n + 5). At least 12 more "
-                                          "than both overlaps together, or 17 more than one."),
+                                          "than both overlaps together, or 17 more than one. "
+                                          "Ignored with current_latent."),
+                io.Latent.Input("current_latent", optional=True,
+                                tooltip="An existing extension to refine, overlaps included, at "
+                                        "the clips' resolution. Its samples are kept between "
+                                        "the overlaps; its length replaces length."),
             ],
             outputs=[
                 io.Latent.Output(id="latent", display_name="latent",
@@ -626,10 +635,25 @@ class MiniMaxH3ExtendLatentAdvanced(io.ComfyNode):
 
     @classmethod
     def execute(cls, start_overlap, end_overlap, length, previous_latent=None,
-                next_latent=None) -> io.NodeOutput:
+                next_latent=None, current_latent=None) -> io.NodeOutput:
         prev, nxt = _both_ends(previous_latent, next_latent, "Extend H3 Latent Advanced")
         reference = (prev or nxt)[0]
         batch, channels, _, height, width = reference.shape
+        current = current_audio = None
+        if current_latent is not None:
+            current, current_audio = split(current_latent, "current_latent")
+            if (current.shape[:2] != reference.shape[:2]
+                    or current.shape[3:] != reference.shape[3:]):
+                raise ValueError(
+                    f"current_latent must match the clips' batch, channels and resolution: "
+                    f"{tuple(current.shape)} and {tuple(reference.shape)}. Upscale it first."
+                )
+            if (current_audio is None) != ((prev or nxt)[1] is None):
+                raise ValueError("current_latent and the clips must all have audio, or none.")
+            length = pixel_frames(current.shape[2])
+            if not valid_tail(length):
+                raise ValueError(f"current_latent has {length} frames; it needs a valid H3 "
+                                 f"length of 5, 22, 39... (17n + 5).")
 
         # Wired values snap down onto the grid, and no overlap is longer than its clip.
         start = end = 0
@@ -640,16 +664,21 @@ class MiniMaxH3ExtendLatentAdvanced(io.ComfyNode):
         if nxt is not None:
             next_frames = pixel_frames(nxt[0].shape[2])
             end = snap_down(min(snap_down(end_overlap, "end_overlap"), next_frames), "end_overlap")
-        length = snap_down(length, "length")
+        if current is None:
+            length = snap_down(length, "length")
         both = prev is not None and nxt is not None
         smallest = _min_length(start, end, both)
         if length < smallest:
             kept = f"{start} + {end}-frame overlaps" if both else f"a {start or end}-frame overlap"
-            raise ValueError(f"length {length} leaves no room for new frames after {kept}. The "
-                             f"smallest length that adds any is {smallest}.")
+            what = "current_latent's" if current is not None else "length"
+            raise ValueError(f"{what} {length} frames leave no room for new frames after {kept}. "
+                             f"The smallest length that adds any is {smallest}.")
 
         total = latent_frames_for(length)
-        video = reference.new_zeros((batch, channels, total, height, width))
+        if current is not None:
+            video = current.clone()
+        else:
+            video = reference.new_zeros((batch, channels, total, height, width))
         video_mask = reference.new_ones((batch, 1, total, height, width))
         if prev is not None:
             kept = latent_frames_for(start)
@@ -665,8 +694,17 @@ class MiniMaxH3ExtendLatentAdvanced(io.ComfyNode):
         audio = audio_mask = None
         template = (prev or nxt)[1]
         if template is not None:
-            audio_total = audio_length(length)
-            audio = template.new_zeros(template.shape[:-1] + (audio_total,))
+            if current_audio is not None:
+                if current_audio.shape[:-1] != template.shape[:-1]:
+                    raise ValueError(
+                        f"current_latent's audio must match the clips' channels: "
+                        f"{tuple(current_audio.shape)} and {tuple(template.shape)}."
+                    )
+                audio_total = current_audio.shape[-1]
+                audio = current_audio.clone()
+            else:
+                audio_total = audio_length(length)
+                audio = template.new_zeros(template.shape[:-1] + (audio_total,))
             audio_mask = template.new_ones((batch, 1) + tuple(template.shape[2:-1]) + (audio_total,))
             if prev is not None:
                 # From the same instant as the picture, to the nearest audio latent frame.
@@ -676,11 +714,13 @@ class MiniMaxH3ExtendLatentAdvanced(io.ComfyNode):
                 audio_mask[..., :count] = 0.0
             if nxt is not None:
                 begin = _next_audio_start(length, end)
-                head = nxt[1][..., :audio_total - begin]
+                head = nxt[1][..., :max(audio_total - begin, 0)]
                 audio[..., begin:begin + head.shape[-1]] = head
                 audio_mask[..., begin:begin + head.shape[-1]] = 0.0
 
-        out = {"samples": join_parts(video, audio), "noise_mask": join_parts(video_mask, audio_mask)}
+        out = current_latent.copy() if current_latent is not None else {}
+        out["samples"] = join_parts(video, audio)
+        out["noise_mask"] = join_parts(video_mask, audio_mask)
         return io.NodeOutput(out, length, start, end)
 
 
