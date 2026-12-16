@@ -25,26 +25,6 @@ def _even(images: torch.Tensor) -> torch.Tensor:
     return images
 
 
-def save_video_preview(images, fps, audio=None, metadata=None, prefix="MH_preview"):
-    import folder_paths
-
-    frames = _even(images)
-    folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
-        prefix, folder_paths.get_temp_directory(), frames.shape[2], frames.shape[1]
-    )
-    file = f"{filename}_{counter:05}_.mp4"
-    video = InputImpl.VideoFromComponents(
-        Types.VideoComponents(images=frames, audio=audio, frame_rate=Fraction(fps))
-    )
-    video.save_to(
-        os.path.join(folder, file),
-        format=Types.VideoContainer.MP4,
-        codec=Types.VideoCodec.H264,
-        metadata=metadata,
-    )
-    return ui.SavedResult(file, subfolder, io.FolderType.temp)
-
-
 class VideoPreview(io.ComfyNode):
     @classmethod
     def define_schema(cls):
@@ -72,8 +52,29 @@ class VideoPreview(io.ComfyNode):
 
     @classmethod
     def execute(cls, images, fps, audio=None) -> io.NodeOutput:
-        file = save_video_preview(images, fps, audio, cls._metadata())
-        return io.NodeOutput(images, audio, ui=ui.PreviewVideo([file]))
+        import folder_paths
+
+        frames = _even(images)
+        temp = folder_paths.get_temp_directory()
+        folder, filename, counter, subfolder, _ = folder_paths.get_save_image_path(
+            "MH_preview", temp, frames.shape[2], frames.shape[1]
+        )
+        file = f"{filename}_{counter:05}_.mp4"
+
+        video = InputImpl.VideoFromComponents(
+            Types.VideoComponents(images=frames, audio=audio, frame_rate=Fraction(fps))
+        )
+        video.save_to(
+            os.path.join(folder, file),
+            format=Types.VideoContainer.MP4,
+            codec=Types.VideoCodec.H264,
+            metadata=cls._metadata(),
+        )
+
+        return io.NodeOutput(
+            images, audio,
+            ui=ui.PreviewVideo([ui.SavedResult(file, subfolder, io.FolderType.temp)]),
+        )
 
     @classmethod
     def _metadata(cls) -> dict | None:

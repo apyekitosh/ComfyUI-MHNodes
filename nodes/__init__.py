@@ -23,7 +23,6 @@ from .minimax_h3 import (
     MiniMaxH3LatentInfo,
     MiniMaxH3RefineLatent,
 )
-from .minimax_h3_segments import MergeH3LatentList, SplitH3LatentToList
 from .model_int import ModelCompatibleInt
 from .morphology import ErodeDilate
 from .padding import PadFrameCount, PadFrameCountAdvanced
@@ -72,7 +71,6 @@ __all__ = [
     "LoadVideoPath",
     "MaskTrackCrop",
     "MaskTrackStitch",
-    "MergeH3LatentList",
     "MiniMaxH3AddLatentGuide",
     "MiniMaxH3AddAudio",
     "MiniMaxH3ExtendLatent",
@@ -94,7 +92,6 @@ __all__ = [
     "SaveSplatToPath",
     "SaveVideoToPath",
     "SaveLatentPreview",
-    "SplitH3LatentToList",
     "TrailMasks",
     "VAEDecodeDirectory",
     "VideoPreview",
